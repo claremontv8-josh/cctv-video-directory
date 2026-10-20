@@ -14,11 +14,26 @@ Use <code>[cctv_directory]</code> for the full video directory.
 
 For a compact homepage embed, use <code>[cctv_directory mode="home"]</code>. In Divi, add a **Shortcode** module; in the WordPress block editor, add a **Shortcode** block. This mode starts with one responsive row (6 videos on desktop, 3 on tablet, 1 on phone). **List more rows** expands the results, search and filters update results in place, and video links open in a new tab.
 
-## Catalog refresh
+## Catalog updates
 
-The plugin ships with a catalog snapshot so it can display videos immediately. After activation, WordPress schedules source refreshes daily. WordPress Cron is traffic-triggered, so low-traffic sites may run refreshes later than scheduled; configure a server cron for wp-cron.php if reliable timing is needed.
+The plugin ships with a catalog snapshot so it can display videos immediately. After that it keeps itself current on two schedules (site time zone, Settings → General):
 
-Visitors’ browsers may keep a saved catalog copy and show an update notice when a newer catalog is available. Administrators can start a refresh from **Settings → CCTV Directory**.
+- **Nightly, 12:05 AM:** checks the newest end of each CCTV collection and any new School Board Meeting Navigator pages, and adds new videos to the directory. This takes about 25 page requests and finishes in under a minute, so a day's uploads (1–6 or more) appear the next morning.
+- **Weekly, Sunday 2:00 AM:** a full rebuild that re-reads every collection and meeting page, picking up renamed or removed videos. It works through several hundred pages in batches.
+
+Neither update stops if CCTV posts new videos while it runs. If a source can't be reached, the directory is left unchanged and the update tries again 30 minutes later (up to 3 times). A refresh that stops responding for 2 hours is cleared automatically so it can't block later updates. The previous directory stays available until an update finishes.
+
+### Don't depend on site visitors
+
+WordPress only runs scheduled tasks when someone visits the site. For the nightly update to run on time, add a server cron job. In Bluehost: **Advanced → Cron Jobs**, every 5 or 15 minutes, with:
+
+```
+wget -q -O - "https://claremontv.org/wp-cron.php?doing_wp_cron" >/dev/null 2>&1
+```
+
+**Settings → CCTV Directory** shows the last successful update, the next nightly and weekly runs, and whether the scheduler has run in the last hour. Its **Check for new videos now** and **Full rebuild now** buttons run an update on demand.
+
+Visitors' browsers may keep a saved catalog copy and show an update notice when a newer catalog is available.
 
 ## Data sources
 
