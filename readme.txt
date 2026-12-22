@@ -2,14 +2,14 @@
 Contributors: kevintyson
 Requires at least: 6.2
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 License: GPLv2 or later
 
 Search Claremont CCTV videos with program/channel filters, sorting, optional regular expressions, and corresponding school board meeting pages. Co-authored by Kevin Tyson and Joshua Nelson.
 
 == Installation ==
 1. In WordPress, go to Plugins > Add New Plugin > Upload Plugin.
-2. Select cctv-video-directory.zip, install it, and activate it.
+2. Select cctv-video-directory-1.3.1.zip, install it, and activate it.
 3. Edit or create a public page and add the shortcode for the layout you want (see below).
 4. Publish the page. A full-width page template is recommended.
 
@@ -37,7 +37,7 @@ WordPress stores the complete directory on your server and keeps it current on t
 * Every night at 12:05 AM it checks the newest end of each CCTV collection and any new School Board Meeting Navigator pages, and adds new videos. This takes about 25 page requests.
 * Every Sunday at 2:00 AM it rebuilds the whole directory, picking up renamed or removed videos.
 
-New uploads during an update don't stop it. If a source can't be reached, the directory is unchanged and the update retries in 30 minutes (up to 3 times). An update that stops responding for 2 hours is cleared automatically.
+If a gallery fails validation or a required source cannot be reached, the directory is unchanged and the update retries in 30 minutes (up to 3 times). An update that stops responding for 2 hours is cleared automatically.
 
 WordPress runs scheduled tasks only when the site gets visits, so add a server cron job that requests wp-cron.php every 5 to 15 minutes. In Bluehost: Advanced > Cron Jobs, with the command shown on Settings > CCTV Directory. That page also shows the last successful update, the next scheduled runs, and whether the scheduler has run recently, and has Check for new videos now and Full rebuild now buttons.
 
@@ -53,6 +53,9 @@ The responsive directory is embedded in a same-origin frame to isolate it from t
 Deactivating stops the nightly and weekly updates. Saved catalog data remains in WordPress options to preserve the directory when reactivating.
 
 == Changelog ==
+
+= 1.3.1 =
+* Read galleries through the public Cablecast API in batches of 100. Validate pagination and report HTTP failures in Settings.
 
 = 1.3.0 =
 * Nightly update at 12:05 AM reads only the newest pages of each collection plus new meeting pages, so new videos appear the next morning.

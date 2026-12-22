@@ -2,7 +2,7 @@
 /**
  * Plugin Name: CCTV Video Directory
  * Description: Searchable Claremont CCTV library with meeting navigator links, local caching, a nightly update for new videos and a weekly full rebuild. Shortcode: [cctv_directory]
- * Version: 1.3.0
+ * Version: 1.3.1
  * Requires at least: 6.2
  * Requires PHP: 7.4
  * Author: Kevin Tyson, Joshua Nelson
@@ -47,22 +47,40 @@ function cctv_dir_http($url) {
 	$host = wp_parse_url($url, PHP_URL_HOST);
 	if (!in_array($host, array('reflect-claremont.cablecast.tv', 'csbmn.claremontv.org'), true)) { throw new Exception('Unexpected source host.'); }
 	$r = wp_safe_remote_get($url, array('timeout' => 15, 'redirection' => 2, 'limit_response_size' => 3000000));
-	if (is_wp_error($r) || wp_remote_retrieve_response_code($r) !== 200) { throw new Exception('A source page could not be reached (' . $url . '). The current directory is unchanged.'); }
+	if (is_wp_error($r)) { throw new Exception("Request failed ($url): " . $r->get_error_message()); }
+	$code = wp_remote_retrieve_response_code($r);
+	if ($code !== 200) {
+		$detail = wp_remote_retrieve_header($r, 'x-amzn-waf-action') === 'challenge' ? ' (AWS challenge)' : '';
+		throw new Exception("HTTP $code$detail from $url");
+	}
 	return wp_remote_retrieve_body($r);
 }
 
+const CCTV_DIR_PAGE_SIZE = 100;
+
 function cctv_dir_source($path) {
-	$html = cctv_dir_http(CCTV_DIR_SOURCE . $path);
-	if (!preg_match('/window\.__(?:remix|reactRouter)Context = (.*?);<\/script>/s', $html, $m)) { throw new Exception('CCTV changed its catalog format.'); }
-	$data = json_decode($m[1], true);
-	if (empty($data['state']['loaderData'])) { throw new Exception('Invalid CCTV data.'); }
-	return $data['state']['loaderData'];
+	$url = CCTV_DIR_SOURCE . '/cablecastapi/publicsitedata' . $path;
+	$data = json_decode(cctv_dir_http($url), true);
+	if (!is_array($data)) { throw new Exception("Invalid Cablecast JSON from $url"); }
+	return $data;
 }
 
 function cctv_dir_gallery_page($id, $site, $page) {
-	$d = cctv_dir_source('/internetchannel/gallery/' . $id . '?site=' . $site . '&page=' . $page);
-	$gallery = $d['routes/_shell.gallery.$galleryId']['gallery'] ?? null;
-	if (!is_array($gallery) || !isset($gallery['shows'], $gallery['meta']['count'], $gallery['meta']['pageSize']) || $gallery['meta']['pageSize'] < 1) { throw new Exception('Invalid gallery page.'); }
+	$size = CCTV_DIR_PAGE_SIZE;
+	$offset = ($page - 1) * $size;
+	$gallery = cctv_dir_source("/galleries/$id?site=$site&offset=$offset&page_size=$size");
+	$meta = $gallery['meta'] ?? array();
+	$count = $meta['count'] ?? null;
+	if (($gallery['cablecastGalleryId'] ?? null) !== $id || ($meta['offset'] ?? null) !== $offset ||
+		($meta['pageSize'] ?? null) !== $size || !is_int($count) || $count < 0 ||
+		!is_array($gallery['shows'] ?? null) || count($gallery['shows']) !== min($size, $count - $offset)) {
+		throw new Exception("Incomplete or unexpected Cablecast gallery $id at offset $offset");
+	}
+	foreach ($gallery['shows'] as $show) {
+		if (empty($show['showId']) || !isset($show['title']) || !array_key_exists('vodUrl', $show)) {
+			throw new Exception("Invalid show in Cablecast gallery $id at offset $offset");
+		}
+	}
 	return $gallery;
 }
 
@@ -128,7 +146,7 @@ function cctv_dir_start($type = 'nightly', $tries = 0) {
 		if ($type === 'full' && ($current['type'] ?? '') === 'nightly') { delete_option('cctv_dir_job'); }
 		else { return false; }
 	}
-	$job = array('type' => $type === 'full' ? 'full' : 'nightly', 'phase' => 'discover', 'site' => 1, 'groups' => array(), 'queue' => array(), 'rows' => array(),
+	$job = array('page_size' => CCTV_DIR_PAGE_SIZE, 'type' => $type === 'full' ? 'full' : 'nightly', 'phase' => 'discover', 'site' => 1, 'groups' => array(), 'queue' => array(), 'rows' => array(),
 		'received' => array(), 'pages' => array(), 'ends' => array(), 'fetched' => array(), 'nav' => array(), 'new' => 0, 'done' => 0, 'tries' => (int) $tries, 'started' => time(), 'touched' => time());
 	if (!add_option('cctv_dir_job', $job, '', 'no')) { return false; }
 	cctv_dir_status($job['type'] === 'full' ? 'Full rebuild started…' : 'Checking CCTV for new videos…', true);
@@ -138,16 +156,17 @@ function cctv_dir_start($type = 'nightly', $tries = 0) {
 function cctv_dir_step() {
 	$job = get_option('cctv_dir_job');
 	if (!$job) { return; }
-	if (!isset($job['type'])) { delete_option('cctv_dir_job'); cctv_dir_start('full'); return; } // refresh left over from 1.2.x
+	if (($job['page_size'] ?? null) !== CCTV_DIR_PAGE_SIZE) { delete_option('cctv_dir_job'); cctv_dir_start($job['type'] ?? 'full'); return; } // Restart legacy pagination after upgrade.
 	$known = array();
 	if ($job['type'] === 'nightly' || $job['phase'] === 'publish') { foreach (cctv_dir_catalog()['rows'] as $r) { $known[(int) $r[0]] = $r; } }
 
 	if ($job['phase'] === 'discover') {
 		$site = $job['site'];
-		$data = cctv_dir_source('/internetchannel?site=' . $site);
-		$groups = $data['root']['site']['galleries'] ?? null;
-		if (!is_array($groups) || !count($groups)) { throw new Exception('CCTV returned no collections.'); }
+		$data = cctv_dir_source('?site=' . $site);
+		$groups = $data['galleries'] ?? null;
+		if (($data['siteId'] ?? null) !== $site || !is_array($groups) || !count($groups)) { throw new Exception('CCTV returned no collections.'); }
 		foreach ($groups as $g) {
+			if (empty($g['cablecastGalleryId']) || !isset($g['title'])) { throw new Exception("Invalid gallery on site $site"); }
 			$id = (int) $g['cablecastGalleryId'];
 			$job['groups'][$id] = array('id' => $id, 'title' => $g['title'], 'site' => $site, 'channel' => $site === 1 ? 8 : 10);
 			$job['queue'][] = array($id, 1, 'first');
@@ -286,7 +305,7 @@ function cctv_dir_schedule() {
 	if (!wp_next_scheduled('cctv_dir_nightly')) { wp_schedule_single_event(cctv_dir_next_time(CCTV_DIR_NIGHTLY_AT), 'cctv_dir_nightly'); }
 	if (!wp_next_scheduled('cctv_dir_weekly')) { wp_schedule_single_event(cctv_dir_next_time(CCTV_DIR_WEEKLY_AT), 'cctv_dir_weekly'); }
 }
-add_action('init', function () { if (get_option('cctv_dir_sched_v') !== '1.3.0' || (defined('DOING_CRON') && DOING_CRON)) { cctv_dir_schedule(); update_option('cctv_dir_sched_v', '1.3.0', true); } });
+add_action('init', function () { if (get_option('cctv_dir_sched_v') !== '1.3.1' || (defined('DOING_CRON') && DOING_CRON)) { cctv_dir_schedule(); update_option('cctv_dir_sched_v', '1.3.1', true); } });
 
 function cctv_dir_nightly() { cctv_dir_start('nightly'); cctv_dir_run(); wp_schedule_single_event(cctv_dir_next_time(CCTV_DIR_NIGHTLY_AT), 'cctv_dir_nightly'); }
 function cctv_dir_weekly() { cctv_dir_start('full'); cctv_dir_run(); wp_schedule_single_event(cctv_dir_next_time(CCTV_DIR_WEEKLY_AT), 'cctv_dir_weekly'); }
@@ -331,7 +350,7 @@ function cctv_dir_when($ts) { return $ts ? wp_date(get_option('date_format') . '
 function cctv_dir_settings() {
 	if (!current_user_can('manage_options')) { return; }
 	cctv_dir_schedule();
-	wp_enqueue_script('cctv-directory-admin', plugins_url('assets/admin.js', __FILE__), array(), '1.3.0', true);
+	wp_enqueue_script('cctv-directory-admin', plugins_url('assets/admin.js', __FILE__), array(), '1.3.1', true);
 	wp_localize_script('cctv-directory-admin', 'CCTV_ADMIN', array('url' => admin_url('admin-ajax.php'), 'nonce' => wp_create_nonce('cctv_directory_admin')));
 	$c = cctv_dir_catalog(); $s = get_option('cctv_dir_status', array()); $seen = (int) get_option('cctv_dir_cron_seen');
 	$cron_ok = $seen && $seen > time() - 3600;
@@ -347,7 +366,7 @@ function cctv_dir_settings() {
 	echo '</tbody></table>';
 	echo '<p><strong>Status:</strong> <span id="cctv-admin-status" role="status">' . esc_html($s['message'] ?? 'Ready.') . '</span></p>';
 	echo '<p><button class="button button-primary" id="cctv-refresh" data-type="nightly">Check for new videos now</button> <button class="button" id="cctv-full" data-type="full">Full rebuild now</button></p>';
-	echo '<p class="description">Checking for new videos takes under a minute. A full rebuild reads several hundred pages and can take 10 to 20 minutes with this page open; if you leave, it continues on the schedule below. The current directory stays available either way.</p>';
+	echo '<p class="description">Updates use the public Cablecast API. A full rebuild checks every gallery and meeting page. Leaving this page open helps updates finish faster. If you leave, processing continues in the background. The current directory stays available either way.</p>';
 	echo '<h2>Run updates without depending on site visitors</h2>';
 	echo '<p>WordPress normally runs scheduled tasks only when someone visits the site. Add a cron job on the server so the nightly update runs on time every night. In Bluehost: <em>Advanced &rarr; Cron Jobs</em>, choose <em>Once Per Five Minutes</em> (or every 15 minutes), and use this command:</p>';
 	echo '<p><input type="text" class="large-text code" readonly onclick="this.select()" value="' . esc_attr($cmd) . '"></p>';

@@ -18,10 +18,10 @@ For a compact homepage embed, use <code>[cctv_directory mode="home"]</code>. In 
 
 The plugin ships with a catalog snapshot so it can display videos immediately. After that it keeps itself current on two schedules (site time zone, Settings → General):
 
-- **Nightly, 12:05 AM:** checks the newest end of each CCTV collection and any new School Board Meeting Navigator pages, and adds new videos to the directory. This takes about 25 page requests and finishes in under a minute, so a day's uploads (1–6 or more) appear the next morning.
+- **Nightly, 12:05 AM:** checks the newest end of each CCTV collection and any new School Board Meeting Navigator pages, and adds new videos to the directory. The request count depends on the number of collections and new uploads.
 - **Weekly, Sunday 2:00 AM:** a full rebuild that re-reads every collection and meeting page, picking up renamed or removed videos. It works through several hundred pages in batches.
 
-Neither update stops if CCTV posts new videos while it runs. If a source can't be reached, the directory is left unchanged and the update tries again 30 minutes later (up to 3 times). A refresh that stops responding for 2 hours is cleared automatically so it can't block later updates. The previous directory stays available until an update finishes.
+If a gallery request fails validation or a required source cannot be reached, the directory is left unchanged and the update tries again 30 minutes later (up to 3 times). A refresh that stops responding for 2 hours is cleared automatically so it can't block later updates. The previous directory stays available until an update finishes.
 
 ### Don't depend on site visitors
 
@@ -37,7 +37,7 @@ Visitors' browsers may keep a saved catalog copy and show an update notice when 
 
 ## Data sources
 
-The plugin retrieves public program metadata from CCTV and meeting-page links from the Claremont School Board Meeting Navigator. It does not copy or host the video recordings.
+Version 1.3.1 reads public galleries from the [Cablecast public site API](https://reflect-claremont.cablecast.tv/cablecastapi/swagger/docs/v1) in batches of 100 shows. It uses the public station domain without credentials or LAN access. The plugin retrieves program metadata from CCTV and meeting-page links from the Claremont School Board Meeting Navigator. It does not copy or host the video recordings.
 
 ## Authors
 
